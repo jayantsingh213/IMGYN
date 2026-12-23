@@ -1,38 +1,112 @@
-# Concurrent Batch Image Processing Platform
+# IMGYN — Concurrent Batch Image Processing Platform
 
-The frontend uses the FastAPI service for batch uploads, dashboard data, processing monitoring, and results. The backend exposes the independent Pillow engine through versioned REST APIs and batch WebSockets.
+IMGYN is a full-stack image batch processing application. Users upload images, configure ordered Pillow transformations, process independent images concurrently, monitor actual backend status, and download individual results or a ZIP archive.
 
-## Repository layout
+> **Project status:** The API, processing engine, FIFO input-byte admission, WebSocket monitoring, Docker setup, and CI are implemented. Jobs and files are in-memory/local-temp state and are not durable across service restarts.
 
-```text
-.
-├── backend/                 # FastAPI service
-│   ├── app/
-│   │   ├── api.py           # Versioned REST routes and HTTP validation
-│   │   ├── engine/          # Independent Pillow, worker, FIFO, and memory engine
-│   │   ├── services/        # Upload validation and bounded in-memory job manager
-│   │   │   ├── events.py    # Bounded worker-to-WebSocket event broadcaster
-│   │   ├── settings.py      # Central environment-backed limits
-│   │   ├── schemas.py       # API response models
-│   │   └── main.py          # Application factory, CORS, health, error handlers
-│   │   └── __init__.py
-│   ├── tests/               # API and engine tests
-│   └── requirements.txt
-└── frontend/                # React + Vite + Tailwind CSS
-    ├── src/
-    ├── index.html
-    ├── package.json
-    └── vite.config.js
+## Problem
+
+Processing a collection of images one by one is slow, and ad hoc parallel processing can exceed resource limits, reorder results, or let one corrupt file stop the entire batch. IMGYN demonstrates how a bounded worker pool, strict FIFO memory admission, per-image failure isolation, and live progress reporting can work together in one deployable application.
+
+## Features
+
+- Upload multiple PNG, JPEG, WebP, GIF, BMP, and TIFF images with server-side content validation.
+- Build ordered resize, grayscale, Gaussian blur, compression, conversion, and watermark pipelines.
+- Process independent images concurrently with a configurable worker limit.
+- Keep result order aligned with input order, regardless of completion order.
+- Enforce strict FIFO admission based on original image data size; release every reservation after success or failure.
+- Monitor batch, image, worker, queue, and memory-reservation status over WebSockets, with REST polling fallback.
+- Retrieve results individually or as a ZIP.
+- Run locally with Python and Node, or start the full stack with Docker Compose.
+
+## Technology
+
+| Area | Stack |
+| --- | --- |
+| Frontend | React 18, Vite, Tailwind CSS, React Router, Recharts, Framer Motion, Lucide |
+| API | Python, FastAPI, Pydantic, Uvicorn |
+| Image engine | Pillow |
+| Concurrency | `ThreadPoolExecutor`, `threading.Condition`, bounded async event hub |
+| Tests | Pytest, Node.js built-in test runner |
+| Deployment targets | Vercel static frontend, Render Python web service, Docker Compose |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Browser[React browser app]
+  API[FastAPI REST and WebSocket API]
+  Uploads[Upload validation and temporary staging]
+  Manager[In-memory JobManager]
+  BatchPool[Bounded batch executor]
+  Processor[ConcurrentImageProcessor]
+  FIFO[FIFO byte budget]
+  Workers[Bounded image ThreadPoolExecutor]
+  Pipeline[Ordered Pillow pipeline]
+  Files[Temporary input and output files]
+  Hub[Bounded thread-to-async event hub]
+
+  Browser -->|REST upload, status, downloads| API
+  Browser <-->|Batch events| API
+  API --> Uploads --> Manager
+  Uploads --> Files
+  Manager --> BatchPool --> Processor
+  Processor --> FIFO
+  FIFO --> Workers --> Pipeline
+  Pipeline --> Files
+  Processor -->|status callbacks| Hub --> API
+  API -->|REST snapshots and downloads| Browser
 ```
 
-## Requirements
+### Workflow
 
-- Node.js 20.19+ or 22.12+
-- Python 3.10+
+1. The browser loads backend configuration and batch summaries from REST.
+2. A multipart upload is checked for count, byte size, extension, configured format, and decodability. Server-generated names are used on disk.
+3. `JobManager` accepts a batch within its configured in-process capacity and returns a batch ID promptly.
+4. The concurrent engine consumes images in order, reserves each original input's measured byte size, and submits admitted images to a bounded worker pool.
+5. Each worker executes that image's transformations sequentially. Other images can run at the same time.
+6. Results are indexed by original sequence ID. A failure affects its own image only, and its memory reservation is released in a `finally` path.
+7. Clients receive a WebSocket snapshot and live events; REST polling resumes if the socket cannot reconnect. Results are served from managed temporary files.
 
-## Run the backend
+### Concurrency, FIFO, and memory accounting
 
-From the repository root, create and activate a virtual environment, then install the backend dependencies:
+Each batch uses at most `IMGYN_MAX_WORKERS` image workers. The API also has a bounded executor for concurrent and queued batches. Keep one Uvicorn process in deployments: job state, event subscriptions, and those executor limits are process-local.
+
+The FIFO scheduler measures source data consistently: encoded length for bytes-like data, file size for paths, remaining length for seekable streams, and decoded pixel-buffer bytes for Pillow images. It reserves before submitting work. A later small image cannot bypass a larger earlier image waiting for capacity. An item larger than the total budget fails immediately. Reservations are released on success and failure.
+
+This is an admission limit on original image data. It does **not** guarantee a cap on total Python process or operating-system memory; decoded images, transformed copies, output buffers, and runtime overhead also use RAM.
+
+### WebSocket events
+
+Endpoint: `ws(s)://<api-origin>/api/v1/ws/batches/{batch_id}`
+
+Events use `{ "type": string, "batch_id": string, "timestamp": ISO-8601 string, "data": object }`. Supported types are `batch_started`, `batch_progress`, `image_started`, `image_completed`, `image_failed`, `worker_update`, `queue_update`, `memory_update`, `batch_completed`, and `batch_failed`. Worker threads publish into a bounded hub; slow clients can miss/coalesce intermediate metrics, but do not block processing. A new subscription receives a current state snapshot.
+
+### REST API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/health` | Health and effective configuration; Render health check |
+| `GET` | `/api/v1/config` | Limits, formats, and transformations |
+| `POST` | `/api/v1/batches` | Submit multipart files and ordered transformations; returns `202` |
+| `GET` | `/api/v1/batches` | List retained batches |
+| `GET` | `/api/v1/batches/{batch_id}` | Batch status and resource metrics |
+| `GET` | `/api/v1/batches/{batch_id}/images` | Ordered image states and output metadata |
+| `GET` | `/api/v1/batches/{batch_id}/images/{image_id}` | Download one completed image |
+| `GET` | `/api/v1/batches/{batch_id}/download` | ZIP of successful results |
+| WebSocket | `/api/v1/ws/batches/{batch_id}` | Initial snapshot and live event stream |
+
+Interactive documentation is served at `/docs`.
+
+## Screenshots
+
+No screenshots are included yet. Add captures from a running application here after verifying them; this repository does not use generated or illustrative screenshots as product evidence.
+
+## Local development
+
+Requirements: Python 3.10+ and Node.js 20.19+ or 22.12+.
+
+### Backend
 
 ```powershell
 cd backend
@@ -43,147 +117,97 @@ Copy-Item .env.example .env
 python -m uvicorn app.main:app --reload
 ```
 
-The API is available at `http://127.0.0.1:8000`; interactive API documentation is at `/docs`. The backend reads settings from process environment variables. Copy `.env.example` as a reference and set desired variables in the shell before starting Uvicorn; `.env` is not loaded automatically.
+The backend reads environment variables from the process; it does not automatically load `.env`. The `.env` file is a local reference. Set variables in the shell, an environment manager, or your deployment dashboard.
 
-## Backend architecture and limits
+### Frontend
 
-The API validates and stages multipart uploads, then passes stored paths and validated ordered transformation configs to an in-memory `JobManager`. A bounded outer executor admits at most `IMGYN_MAX_CONCURRENT_BATCHES` running jobs and `IMGYN_MAX_QUEUED_BATCHES` queued jobs. Each job reuses the Phase 4/5 `ConcurrentImageProcessor`, which applies the Phase 3 Pillow pipeline and its FIFO original-input byte reservation budget. Image work does not run on the FastAPI event loop.
-
-Upload files are checked against their extension, configured format allowlist, per-file byte limit, and decoded pixel limit. Managed filenames are generated by the server. Original files are removed after processing; processed images remain available for the configured retention period and are purged on a later API access or application shutdown. Job state and results are in memory and do not survive a process restart. The memory budget measures input data admission and does not guarantee total process RAM.
-
-| Variable | Default | Purpose |
-| --- | ---: | --- |
-| `IMGYN_MAX_WORKERS` | `4` | Image workers per batch |
-| `IMGYN_MEMORY_BUDGET_BYTES` | `536870912` | Per-batch original-input reservation budget |
-| `IMGYN_MAX_UPLOAD_BYTES` | `20971520` | Maximum bytes per uploaded image |
-| `IMGYN_MAX_FILES_PER_BATCH` | `50` | Upload count limit per batch |
-| `IMGYN_MAX_IMAGE_PIXELS` | `40000000` | Maximum decoded width × height |
-| `IMGYN_MAX_CONCURRENT_BATCHES` | `2` | Concurrent outer batch jobs |
-| `IMGYN_MAX_QUEUED_BATCHES` | `8` | Additional accepted jobs waiting to run |
-| `IMGYN_TEMP_STORAGE_DIR` | system temp `/imgyn` | Managed input and output storage |
-| `IMGYN_ALLOWED_FORMATS` | `JPEG,PNG,WEBP,GIF,BMP,TIFF` | Accepted image formats |
-| `IMGYN_CORS_ORIGINS` | localhost Vite origins | Comma-separated browser origins |
-| `IMGYN_JOB_RETENTION_SECONDS` | `86400` | Terminal job retention before access-triggered purge |
-
-## API endpoints
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/health` | Health plus worker, budget, and upload configuration |
-| `GET` | `/api/v1/health` | Versioned health alias |
-| `GET` | `/api/v1/config` | Limits and supported ordered transformations |
-| `POST` | `/api/v1/batches` | Multipart files plus `transformations` JSON form field; returns `202` and a batch ID |
-| `GET` | `/api/v1/batches` | List retained batches |
-| `GET` | `/api/v1/batches/{batch_id}` | Batch status, progress, and resource metrics |
-| `GET` | `/api/v1/batches/{batch_id}/images` | Per-image ordered status and output metadata |
-| `GET` | `/api/v1/batches/{batch_id}/images/{image_id}` | Download one completed image |
-| `GET` | `/api/v1/batches/{batch_id}/download` | ZIP of successful results |
-| WebSocket | `/api/v1/ws/batches/{batch_id}` | Subscribe to current batch status and live events |
-
-Example upload from PowerShell (run from a folder containing `photo.png`):
+In another terminal:
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/api/v1/batches `
-  -F "files=@photo.png" `
-  -F 'transformations=[{"type":"resize","width":800,"height":600},{"type":"grayscale"}]'
+cd frontend
+npm ci
+npm run dev
 ```
 
-The response contains `batch_id`. Poll `/api/v1/batches/{batch_id}` and `/images` until the status is `completed`, `partially_failed`, or `failed`, then download successful images individually or as a ZIP. Supported transformation names are `resize`, `grayscale`, `gaussian_blur`, `compression`, `format_conversion`, and `watermark`. Image watermarks can be sent as a base64 encoded image using the `watermark_base64` parameter; clients cannot supply server filesystem paths.
+Vite runs at `http://localhost:5173` and proxies `/api` and WebSocket upgrades to `http://127.0.0.1:8000`. For a separate frontend/API origin, set `VITE_API_BASE_URL` to the API origin (for example `https://your-api.example`, with no `/api/v1` suffix) before building. The browser derives `ws:` or `wss:` from that base.
 
-## Real-time monitoring
+## Docker
 
-The browser subscribes to `ws://127.0.0.1:8000/api/v1/ws/batches/{batch_id}` (or `wss://` when served over HTTPS). The server sends an initial snapshot, then live events. Each event uses this envelope:
+Copy `.env.example` to `.env` if you want to customize the defaults, then run from the repository root:
 
-```json
-{
-  "type": "memory_update",
-  "batch_id": "<batch UUID>",
-  "timestamp": "2026-12-23T12:00:00+00:00",
-  "data": {
-    "memory_budget_bytes": 536870912,
-    "reserved_bytes": 18432,
-    "available_bytes": 536852480,
-    "peak_reserved_bytes": 18432
-  }
-}
+```sh
+docker compose up --build
 ```
 
-Event types are `batch_started`, `batch_progress`, `image_started`, `image_completed`, `image_failed`, `worker_update`, `queue_update`, `memory_update`, `batch_completed`, and `batch_failed`. Worker counts and memory values come from the engine snapshots. The FIFO scheduler exposes its waiting count but not an exact queue position. The broadcaster uses bounded per-batch and per-client queues; when a client falls behind, old metrics are coalesced or dropped without blocking image workers. The frontend reconnects with bounded exponential backoff, then polls REST every two seconds if the socket remains unavailable. Selecting another batch or leaving the page closes the old connection.
+Open `http://localhost:8080`; the API is also available at `http://localhost:8000`. In Compose, Nginx forwards `/api` and WebSocket upgrades to FastAPI, so the browser uses the same origin. Both services have health checks; FastAPI runs as an unprivileged user. The backend temp directory is a 1 GiB in-memory `tmpfs`; container restart removes those files. Set `FRONTEND_HOST_PORT`, `IMGYN_HOST_PORT`, and `IMGYN_*` variables in `.env` to change host ports or resource limits. Stop with `docker compose down`.
 
-The dashboard refreshes retained batch summaries from REST. The monitor and results pages load a REST snapshot and subscribe while the batch is queued or processing. WebSocket progress updates image status and actual worker, queue, and reservation metrics. Processed output downloads remain REST-backed.
+## Tests and benchmarks
 
-## Reliability tests, stress tests, and benchmarks
+From `backend/`:
 
-Run the fast backend suite from `backend/`. Stress cases are marked and excluded by default so the everyday test run stays short:
-
-```powershell
+```sh
 python -m pytest -q
-```
-
-Run repeatable generated-image stress workloads (10, 50, 100, and 250 mixed PNG/JPEG/WebP images) separately:
-
-```powershell
 python -m pytest -q -m stress
 ```
 
-Run frontend unit tests and the production build from `frontend/`:
+The normal backend suite excludes the separately marked generated-image stress cases. The stress suite covers 10, 50, 100, and 250 images and asserts ordered results, isolated failures, worker limits, reservation limits, and release.
 
-```powershell
+From `frontend/`:
+
+```sh
 npm test
 npm run build
 ```
 
-Generate a JSON data file and Markdown report while comparing 1, 2, 4, and 8 workers on identical generated inputs:
+Run a configurable benchmark from `backend/`:
 
-```powershell
+```sh
 python benchmarks/run_benchmark.py --counts 10 50 100 250 --workers 1 2 4 8 --width 512 --height 384 --output benchmarks/results.json
 ```
 
-The runner records Python/Pillow/OS/CPU details, image dimensions and formats, total duration, mean pipeline-call duration, throughput, failures, peak original-input reservation, and observed concurrent calls. `backend/benchmarks/results-2026-12-23.json` and the adjacent Markdown file contain the actual run collected for this checkout. Inputs are generated before each timed case and the same deterministic encoded workload is reused across worker counts. Timing covers admission, decode, resize, and result collection, not input generation, HTTP transfer, or ZIP creation. Reservation bytes are not process RSS or an operating-system memory guarantee. Use repeated runs on the target deployment host before selecting a production worker count.
+The runner generates deterministic mixed-format inputs and records environment information, total batch duration, average pipeline-call duration, throughput, failures, peak reservation, and observed concurrency to JSON and Markdown. Inputs are generated before each timed case and the same deterministic encoded images are used for each worker count. This local benchmark excludes HTTP, upload, and ZIP overhead. It is a synthetic measurement, not a production capacity guarantee.
 
-### Recorded local benchmark
+Recorded Phase 8 run (Python 3.13.5, Pillow 11.3.0, Windows 11, Intel64 Family 6 Model 154, 12 logical CPUs), 250 images at 512×384, resize to half dimensions:
 
-Measured on Python 3.13.5, Pillow 11.3.0, Windows 11, Intel64 Family 6 Model 154, with 12 logical CPUs. This synthetic local run had zero failures in every configuration. For the 250-image case, throughput was 136.647, 348.011, 546.291, and 658.912 images/second at 1, 2, 4, and 8 workers; corresponding batch durations were 1.829532, 0.718368, 0.457631, and 0.379413 seconds. All complete results and measurements are in [the JSON report](backend/benchmarks/results-2026-12-23.json) and [the Markdown report](backend/benchmarks/results-2026-12-23.md). These figures describe one synthetic run on this machine and are not general performance guarantees.
+| Workers | Duration | Images/sec | Failures | Peak reserved bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1.829532 s | 136.647 | 0 | 1,363,397 |
+| 2 | 0.718368 s | 348.011 | 0 | 1,363,397 |
+| 4 | 0.457631 s | 546.291 | 0 | 1,363,397 |
+| 8 | 0.379413 s | 658.912 | 0 | 1,349,943 |
 
-Profiling the processing call separately from generated-image setup showed pipeline resize/decode work as the largest worker-side cost; concurrent wait and scheduling overhead was small at this workload size. No core engine optimization was justified by this profile, so FIFO admission, ordering, and memory accounting were left unchanged. Frontend validation was tightened to follow the configured allowed-format list and reject invalid numeric pipeline settings.
+See [complete JSON measurements](backend/benchmarks/results-2026-12-23.json) and [the generated Markdown report](backend/benchmarks/results-2026-12-23.md). These values are actual measurements from one run, not fabricated or generalized results.
 
-### Known test limits
+## Deployment
 
-The stress suite verifies ordering, individual failures, worker caps, memory-reservation invariants, and completion for the tested local workloads. Frontend tests exercise upload/pipeline helpers, API requests/download URLs, WebSocket event handling, reconnection, and polling fallback using Node's built-in test runner. This repository does not currently include a browser DOM or visual regression harness, so responsive rendering is validated by the production build and existing responsive styles rather than automated screenshot tests.
+Deployment steps and caveats are in [docs/deployment.md](docs/deployment.md). The repository includes a Vercel configuration for the frontend and a Render Blueprint for the API. Do not put secrets in `VITE_` variables: Vite embeds those values in browser assets.
 
-## Run the image engine independently
-```
+Render web services support WebSocket connections and FastAPI binds to Render's `$PORT`. A replacement/deploy can interrupt sockets. Render's default filesystem is ephemeral, and this app's batches are held in process memory; therefore queued/running jobs, batch history, uploaded source files, and outputs are lost when the service restarts. Use one backend instance/process for this design. A persistent disk alone would not persist the in-memory job manager or make multiple instances consistent. Free Render services can spin down after idle; the resulting restart also loses local data.
 
-## Run the image engine independently
+Vercel serves the Vite build as static files. Set `VITE_API_BASE_URL` in the Vercel Production/Preview environment to the corresponding Render API origin, and set Render's `IMGYN_CORS_ORIGINS` to the exact Vercel origin(s). WebSocket connections use `wss://` automatically for HTTPS pages. Preview and custom domains need their own exact CORS entries.
 
-From the `backend/` directory, this command creates an in-memory image, applies an ordered resize and grayscale pipeline, and writes `sample-output.png`. It does not start or call FastAPI.
+## Known limitations
 
-```powershell
-python -c "from PIL import Image; from app.engine import PipelineExecutor, encode_image; image = Image.new('RGB', (1200, 800), 'navy'); result = PipelineExecutor().execute(image, [{'type': 'resize', 'width': 600, 'height': 400}, {'type': 'grayscale'}]); open('sample-output.png', 'wb').write(encode_image(result, 'PNG')); print(result.size, result.mode)"
-```
+- Job metadata, worker state, and WebSocket subscriptions are in memory; they do not survive restart and are not shared across replicas.
+- Temporary uploads and outputs are local files. On Render's default ephemeral filesystem and Docker's Compose `tmpfs`, restarts remove them. There is no database, object store, or durable queue.
+- Memory reservation accounts only for original input data admitted to the engine, not total RAM.
+- Bounded WebSocket event queues can coalesce/drop intermediate metric events for slow clients; REST polling recovers current state.
+- There is no authentication or per-user authorization. Do not expose the API publicly for sensitive/private files without adding access control and abuse limits.
+- Frontend tests use Node's test runner for API, helper, and WebSocket logic. The repository has no browser DOM or visual regression suite.
+- The benchmark workload is synthetic; target hosting CPU/RAM and realistic images must be measured before choosing limits.
 
-`ConcurrentImageProcessor(max_workers=N, memory_budget_bytes=B)` processes independent images in a `ThreadPoolExecutor`. It consumes the input iterable lazily and reserves each image's original data size before submitting it. Bytes-like inputs use their encoded length, paths use file size, seekable streams use their remaining byte length, and Pillow images use their decoded pixel-buffer length. A blocked image at the head of the admission queue prevents later images from bypassing it. Oversized images fail immediately; successful and failed processing both release reservations. Results retain input order, and snapshots expose worker, status, and memory metrics. The reservation limits original input data admitted to processing; it does not guarantee total process or operating-system RAM use.
+## Future improvements
 
-## Run the frontend
+- Persist job metadata and outputs in an explicitly chosen durable storage architecture.
+- Add authentication, quotas, and per-user access control.
+- Add browser-level accessibility and visual regression tests.
+- Add deployment smoke tests and repeated production-host benchmarks.
+- Add a shared queue and cross-instance event delivery only if deployment scale requires them.
 
-In a separate terminal from the repository root:
+## Contributing
 
-```powershell
-cd frontend
-npm install
-npm run dev
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, test, and pull request guidance. Bug reports and feature requests use the templates under `.github/ISSUE_TEMPLATE/`.
 
-Vite serves the app at `http://localhost:5173`. The Vite development server proxies `/api` requests to the FastAPI server at `http://127.0.0.1:8000` and preserves the `/api/v1` prefix.
+## License
 
-## Development checks
-
-```powershell
-cd frontend
-npm run build
-```
-
-```powershell
-cd backend
-python -m pytest
-```
+This project is licensed under the MIT License. See [LICENSE](LICENSE).

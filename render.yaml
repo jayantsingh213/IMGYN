@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: imgyn-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --log-level ${IMGYN_LOG_LEVEL:-info}
+    healthCheckPath: /health
+    envVars:
+      - key: IMGYN_MAX_WORKERS
+        value: "4"
+      - key: IMGYN_MEMORY_BUDGET_BYTES
+        value: "536870912"
+      - key: IMGYN_MAX_CONCURRENT_BATCHES
+        value: "2"
+      - key: IMGYN_MAX_QUEUED_BATCHES
+        value: "8"
+      - key: IMGYN_MAX_UPLOAD_BYTES
+        value: "20971520"
+      - key: IMGYN_MAX_FILES_PER_BATCH
+        value: "50"
+      - key: IMGYN_MAX_IMAGE_PIXELS
+        value: "40000000"
+      - key: IMGYN_ALLOWED_FORMATS
+        value: JPEG,PNG,WEBP,GIF,BMP,TIFF
+      - key: IMGYN_TEMP_STORAGE_DIR
+        value: /tmp/imgyn
+      - key: IMGYN_JOB_RETENTION_SECONDS
+        value: "86400"
+      - key: IMGYN_LOG_LEVEL
+        value: INFO
+      - key: IMGYN_CORS_ORIGINS
+        sync: false

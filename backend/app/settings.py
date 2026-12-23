@@ -49,6 +49,7 @@ class BackendSettings:
     allowed_formats: tuple[str, ...] = ("JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF")
     cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
     job_retention_seconds: int = 24 * 60 * 60
+    log_level: str = "INFO"
 
     def __post_init__(self) -> None:
         positive = {
@@ -67,6 +68,8 @@ class BackendSettings:
         supported = {"JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF"}
         if not self.allowed_formats or not set(self.allowed_formats) <= supported:
             raise ValueError("allowed_formats must contain supported image format names.")
+        if self.log_level.upper() not in {"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"}:
+            raise ValueError("log_level must be one of CRITICAL, ERROR, WARNING, INFO, or DEBUG.")
 
     @classmethod
     def from_environment(cls) -> "BackendSettings":
@@ -84,6 +87,7 @@ class BackendSettings:
             allowed_formats=formats,
             cors_origins=origins,
             job_retention_seconds=_positive_int("IMGYN_JOB_RETENTION_SECONDS", 24 * 60 * 60),
+            log_level=os.getenv("IMGYN_LOG_LEVEL", "INFO").upper(),
         )
 
     @property

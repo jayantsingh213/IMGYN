@@ -1,7 +1,6 @@
-import { motion } from 'framer-motion'
 import { AlertCircle, Check, ChevronDown } from 'lucide-react'
 export function PageHeading({ eyebrow, title, description, action }) { return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1>{description && <p>{description}</p>}</div>{action}</div> }
-export function Card({ children, className = '', ...props }) { return <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .25 }} className={`card ${className}`} {...props}>{children}</motion.section> }
+export function Card({ children, className = '', ...props }) { return <section className={`card ${className}`} {...props}>{children}</section> }
 export function Button({ children, variant = 'primary', size = '', className = '', type = 'button', ...props }) { return <button type={type} className={`button button-${variant} ${size ? `button-${size}` : ''} ${className}`} {...props}>{children}</button> }
 export function StatusPill({ status }) { const labels = { processing: 'Processing', queued: 'Queued', completed: 'Completed', failed: 'Failed', partially_failed: 'Partially failed' }; return <span className={`status-pill status-${status}`}><span className="status-dot" />{labels[status] ?? status}</span> }
 export function ProgressBar({ value, tone = 'indigo' }) { const safeValue = Number.isFinite(Number(value)) ? Math.max(0, Math.min(100, Number(value))) : 0; return <div className="progress-track" role="progressbar" aria-valuenow={safeValue} aria-valuemin="0" aria-valuemax="100"><div className={`progress-fill progress-${tone}`} style={{ width: `${safeValue}%` }} /></div> }

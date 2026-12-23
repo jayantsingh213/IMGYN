@@ -1,0 +1,47 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      PORT: "8000"
+      IMGYN_MAX_WORKERS: ${IMGYN_MAX_WORKERS:-4}
+      IMGYN_MEMORY_BUDGET_BYTES: ${IMGYN_MEMORY_BUDGET_BYTES:-536870912}
+      IMGYN_MAX_CONCURRENT_BATCHES: ${IMGYN_MAX_CONCURRENT_BATCHES:-2}
+      IMGYN_MAX_QUEUED_BATCHES: ${IMGYN_MAX_QUEUED_BATCHES:-8}
+      IMGYN_MAX_UPLOAD_BYTES: ${IMGYN_MAX_UPLOAD_BYTES:-20971520}
+      IMGYN_MAX_FILES_PER_BATCH: ${IMGYN_MAX_FILES_PER_BATCH:-50}
+      IMGYN_MAX_IMAGE_PIXELS: ${IMGYN_MAX_IMAGE_PIXELS:-40000000}
+      IMGYN_ALLOWED_FORMATS: ${IMGYN_ALLOWED_FORMATS:-JPEG,PNG,WEBP,GIF,BMP,TIFF}
+      IMGYN_TEMP_STORAGE_DIR: /tmp/imgyn
+      IMGYN_JOB_RETENTION_SECONDS: ${IMGYN_JOB_RETENTION_SECONDS:-86400}
+      IMGYN_LOG_LEVEL: ${IMGYN_LOG_LEVEL:-INFO}
+      IMGYN_CORS_ORIGINS: ${IMGYN_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    ports:
+      - "${IMGYN_HOST_PORT:-8000}:8000"
+    tmpfs:
+      - /tmp/imgyn:size=1073741824,mode=1777
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
+    ports:
+      - "${FRONTEND_HOST_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true

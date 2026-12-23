@@ -24,6 +24,9 @@ logger = logging.getLogger(__name__)
 def create_app(settings: BackendSettings | None = None) -> FastAPI:
     """Build an application with isolated settings and in-memory job state."""
     selected_settings = settings or BackendSettings.from_environment()
+    selected_log_level = getattr(logging, selected_settings.log_level.upper())
+    logging.basicConfig(level=selected_log_level)
+    logging.getLogger().setLevel(selected_log_level)
     event_hub = BatchEventHub()
     job_manager = JobManager(selected_settings, event_hub)
 

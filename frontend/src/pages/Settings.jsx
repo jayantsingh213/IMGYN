@@ -6,7 +6,7 @@ import { formatBytes } from '../utils/format.js'
 export default function Settings() {
   const { config, apiError } = useAppState()
   return <div className="page-stack">
-    <PageHeading eyebrow="BACKEND CONFIGURATION" title="Settings" description="Read-only runtime limits currently supplied by the FastAPI service." />
+    <PageHeading eyebrow="SERVICE DETAILS" title="Settings" description="The limits this backend is using right now." />
     {apiError && <div className="inline-alert" role="status">{apiError}</div>}
     {!config ? <Card><EmptyState icon={Info} title="Configuration unavailable" description={apiError || 'Waiting for the backend configuration endpoint.'} /></Card> : <>
       <div className="simulation-banner compact"><Info size={16} /><div><b>Managed by backend environment</b><span>These values are actual service limits. Change the backend environment and restart the server to update them.</span></div></div>

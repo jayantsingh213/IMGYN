@@ -3,6 +3,8 @@ node_modules/
 dist/
 .vite/
 npm-debug.log*
+coverage/
+.vercel/
 
 # Python
 __pycache__/
@@ -11,6 +13,8 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+.coverage
+htmlcov/
 
 # Local configuration and generated artifacts
 .env
@@ -19,6 +23,7 @@ venv/
 uploads/
 outputs/
 .imgyn-temp/
+*.log
 
 # Editors and operating systems
 .vscode/
