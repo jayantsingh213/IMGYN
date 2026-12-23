@@ -4,6 +4,7 @@ import { Button, Card, Field, PageHeading, Select } from '../components/common/U
 import { useAppState } from '../hooks/useAppState.js'
 import { transformationTypes } from '../data/pipelineDefaults.js'
 import { createId } from '../utils/format.js'
+import { validatePipeline } from '../utils/batchConfig.js'
 
 const icons = { Resize: '↗', Grayscale: '◐', 'Gaussian Blur': '◌', Compression: '↘', 'Format Conversion': '⇄', Watermark: '◩' }
 const defaults = { Resize: { width: 1600, height: 1200, fit: 'contain' }, Grayscale: {}, 'Gaussian Blur': { radius: 2 }, Compression: { quality: 84 }, 'Format Conversion': { format: 'WebP' }, Watermark: { text: 'IMGYN Studio', position: 'bottom-right', opacity: 55 } }
@@ -14,7 +15,7 @@ export default function Pipeline() {
   const addStep = (type) => { setSaved(false); setPipeline((current) => [...current, { id: createId(), type, enabled: true, ...defaults[type] }]) }
   const removeStep = (id) => { setSaved(false); setPipeline((current) => current.filter((item) => item.id !== id)); setErrors((current) => { const next = { ...current }; delete next[id]; return next }) }
   const move = (index, direction) => { const target = index + direction; if (target < 0 || target >= pipeline.length) return; const next = [...pipeline]; [next[index], next[target]] = [next[target], next[index]]; setPipeline(next); setSaved(false) }
-  const validate = () => { const next = {}; pipeline.forEach((step) => { if (step.type === 'Resize' && (!Number(step.width) || !Number(step.height) || step.width < 1 || step.height < 1)) next[step.id] = 'Enter a width and height greater than zero.'; if (step.type === 'Gaussian Blur' && (Number(step.radius) < 0 || Number(step.radius) > 50)) next[step.id] = 'Radius must be between 0 and 50.'; if (step.type === 'Compression' && (Number(step.quality) < 1 || Number(step.quality) > 100)) next[step.id] = 'Quality must be between 1 and 100.'; if (step.type === 'Watermark' && !step.text?.trim()) next[step.id] = 'Add watermark text.' }); setErrors(next); if (!Object.keys(next).length) setSaved(true); return !Object.keys(next).length }
+  const validate = () => { const next = validatePipeline(pipeline); setErrors(next); if (!Object.keys(next).length) setSaved(true); return !Object.keys(next).length }
   const reset = () => { setPipeline([]); setErrors({}); setSaved(false) }
   return <div className="page-stack"><PageHeading eyebrow="TRANSFORMATION SETUP" title="Pipeline builder" description="Create an ordered sequence of image transformations. Steps run from top to bottom." action={<Button variant="secondary" onClick={() => addStep('Resize')}><Plus size={16} /> Add transformation</Button>} />
     <div className="pipeline-note"><WandSparkles size={16} /><span>Enabled steps are sent to the backend in this exact order when you create a batch.</span></div>

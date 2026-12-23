@@ -112,10 +112,46 @@ Event types are `batch_started`, `batch_progress`, `image_started`, `image_compl
 
 The dashboard refreshes retained batch summaries from REST. The monitor and results pages load a REST snapshot and subscribe while the batch is queued or processing. WebSocket progress updates image status and actual worker, queue, and reservation metrics. Processed output downloads remain REST-backed.
 
-Run backend tests from `backend/` with:
+## Reliability tests, stress tests, and benchmarks
+
+Run the fast backend suite from `backend/`. Stress cases are marked and excluded by default so the everyday test run stays short:
 
 ```powershell
-python -m pytest
+python -m pytest -q
+```
+
+Run repeatable generated-image stress workloads (10, 50, 100, and 250 mixed PNG/JPEG/WebP images) separately:
+
+```powershell
+python -m pytest -q -m stress
+```
+
+Run frontend unit tests and the production build from `frontend/`:
+
+```powershell
+npm test
+npm run build
+```
+
+Generate a JSON data file and Markdown report while comparing 1, 2, 4, and 8 workers on identical generated inputs:
+
+```powershell
+python benchmarks/run_benchmark.py --counts 10 50 100 250 --workers 1 2 4 8 --width 512 --height 384 --output benchmarks/results.json
+```
+
+The runner records Python/Pillow/OS/CPU details, image dimensions and formats, total duration, mean pipeline-call duration, throughput, failures, peak original-input reservation, and observed concurrent calls. `backend/benchmarks/results-2026-12-23.json` and the adjacent Markdown file contain the actual run collected for this checkout. Inputs are generated before each timed case and the same deterministic encoded workload is reused across worker counts. Timing covers admission, decode, resize, and result collection, not input generation, HTTP transfer, or ZIP creation. Reservation bytes are not process RSS or an operating-system memory guarantee. Use repeated runs on the target deployment host before selecting a production worker count.
+
+### Recorded local benchmark
+
+Measured on Python 3.13.5, Pillow 11.3.0, Windows 11, Intel64 Family 6 Model 154, with 12 logical CPUs. This synthetic local run had zero failures in every configuration. For the 250-image case, throughput was 136.647, 348.011, 546.291, and 658.912 images/second at 1, 2, 4, and 8 workers; corresponding batch durations were 1.829532, 0.718368, 0.457631, and 0.379413 seconds. All complete results and measurements are in [the JSON report](backend/benchmarks/results-2026-12-23.json) and [the Markdown report](backend/benchmarks/results-2026-12-23.md). These figures describe one synthetic run on this machine and are not general performance guarantees.
+
+Profiling the processing call separately from generated-image setup showed pipeline resize/decode work as the largest worker-side cost; concurrent wait and scheduling overhead was small at this workload size. No core engine optimization was justified by this profile, so FIFO admission, ordering, and memory accounting were left unchanged. Frontend validation was tightened to follow the configured allowed-format list and reject invalid numeric pipeline settings.
+
+### Known test limits
+
+The stress suite verifies ordering, individual failures, worker caps, memory-reservation invariants, and completion for the tested local workloads. Frontend tests exercise upload/pipeline helpers, API requests/download URLs, WebSocket event handling, reconnection, and polling fallback using Node's built-in test runner. This repository does not currently include a browser DOM or visual regression harness, so responsive rendering is validated by the production build and existing responsive styles rather than automated screenshot tests.
+
+## Run the image engine independently
 ```
 
 ## Run the image engine independently
@@ -139,12 +175,6 @@ npm run dev
 ```
 
 Vite serves the app at `http://localhost:5173`. The Vite development server proxies `/api` requests to the FastAPI server at `http://127.0.0.1:8000` and preserves the `/api/v1` prefix.
-
-Run the frontend event and reconnection tests with:
-
-```powershell
-npm test
-```
 
 ## Development checks
 

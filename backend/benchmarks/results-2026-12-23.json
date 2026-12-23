@@ -1,0 +1,349 @@
+{
+  "environment": {
+    "measured_at_utc": "2026-12-23T14:05:36.869982+00:00",
+    "python_version": "3.13.5",
+    "pillow_version": "11.3.0",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+    "logical_cpu_count": 12
+  },
+  "methodology": "Generated PNG/JPEG/WebP inputs; each worker configuration reuses identical encoded images; resize each image to half dimensions; times include admission, decode, transform, and result collection. Input reservation is not process RSS.",
+  "results": [
+    {
+      "number_of_images": 10,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 1,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.053897,
+      "average_image_processing_seconds": 0.005165,
+      "images_per_second": 185.539,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 49321,
+      "maximum_concurrent_workers_observed": 1,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 10,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 2,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.037946,
+      "average_image_processing_seconds": 0.007011,
+      "images_per_second": 263.536,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 49321,
+      "maximum_concurrent_workers_observed": 2,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 10,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 4,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.027875,
+      "average_image_processing_seconds": 0.008556,
+      "images_per_second": 358.742,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 49321,
+      "maximum_concurrent_workers_observed": 4,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 10,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 8,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.023602,
+      "average_image_processing_seconds": 0.012228,
+      "images_per_second": 423.688,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 49321,
+      "maximum_concurrent_workers_observed": 8,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 50,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 1,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.265038,
+      "average_image_processing_seconds": 0.005212,
+      "images_per_second": 188.652,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 274302,
+      "maximum_concurrent_workers_observed": 1,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 50,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 2,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.16003,
+      "average_image_processing_seconds": 0.006199,
+      "images_per_second": 312.442,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 274302,
+      "maximum_concurrent_workers_observed": 2,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 50,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 4,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.130733,
+      "average_image_processing_seconds": 0.009966,
+      "images_per_second": 382.458,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 274302,
+      "maximum_concurrent_workers_observed": 4,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 50,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 8,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.101876,
+      "average_image_processing_seconds": 0.014061,
+      "images_per_second": 490.792,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 242312,
+      "maximum_concurrent_workers_observed": 8,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 100,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 1,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.520531,
+      "average_image_processing_seconds": 0.005118,
+      "images_per_second": 192.111,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 540921,
+      "maximum_concurrent_workers_observed": 1,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 100,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 2,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.308077,
+      "average_image_processing_seconds": 0.006031,
+      "images_per_second": 324.594,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 540921,
+      "maximum_concurrent_workers_observed": 2,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 100,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 4,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.215385,
+      "average_image_processing_seconds": 0.008348,
+      "images_per_second": 464.284,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 540921,
+      "maximum_concurrent_workers_observed": 4,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 100,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 8,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.179888,
+      "average_image_processing_seconds": 0.013399,
+      "images_per_second": 555.902,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 516433,
+      "maximum_concurrent_workers_observed": 8,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 250,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 1,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 1.829532,
+      "average_image_processing_seconds": 0.007158,
+      "images_per_second": 136.647,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 1363397,
+      "maximum_concurrent_workers_observed": 1,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 250,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 2,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.718368,
+      "average_image_processing_seconds": 0.005606,
+      "images_per_second": 348.011,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 1363397,
+      "maximum_concurrent_workers_observed": 2,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 250,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 4,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.457631,
+      "average_image_processing_seconds": 0.007118,
+      "images_per_second": 546.291,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 1363397,
+      "maximum_concurrent_workers_observed": 4,
+      "results_verified": true
+    },
+    {
+      "number_of_images": 250,
+      "image_dimensions": {
+        "width": 512,
+        "height": 384
+      },
+      "formats": [
+        "JPEG",
+        "PNG",
+        "WEBP"
+      ],
+      "worker_count": 8,
+      "memory_budget_bytes": 268435456,
+      "total_duration_seconds": 0.379413,
+      "average_image_processing_seconds": 0.011673,
+      "images_per_second": 658.912,
+      "failed_image_count": 0,
+      "peak_reserved_bytes": 1349943,
+      "maximum_concurrent_workers_observed": 8,
+      "results_verified": true
+    }
+  ]
+}

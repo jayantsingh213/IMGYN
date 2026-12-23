@@ -5,6 +5,7 @@ import { Button, Card, Field, PageHeading, Select } from '../components/common/U
 import { useAppState } from '../hooks/useAppState.js'
 import { createId, formatBytes } from '../utils/format.js'
 import { createBatch } from '../services/api.js'
+import { buildTransformationConfig, inspectUploads } from '../utils/batchConfig.js'
 
 export default function NewBatch() {
   const { pipeline, setActiveBatchId, config, refreshBatches, apiError } = useAppState()
@@ -12,13 +13,10 @@ export default function NewBatch() {
   const fileInput = useRef(null); const navigate = useNavigate()
   const addFiles = (list) => {
     setError('')
-    const maxFiles = config?.max_files_per_batch ?? 50
-    const maxBytes = config?.max_upload_bytes ?? 20 * 1024 * 1024
-    const accepted = Array.from(list).filter((file) => file.type.startsWith('image/') && file.size <= maxBytes)
-    if (accepted.length !== list.length) setError('Some files were skipped because they are not supported images.')
-    const unique = accepted.filter((file) => !files.some((existing) => existing.name === file.name && existing.size === file.size))
-    if (files.length + unique.length > maxFiles) { setError(`A batch can contain up to ${maxFiles} images.`); return }
-    setFiles((current) => [...current, ...unique.map((file) => ({ file, id: createId(), name: file.name, size: file.size, format: file.type.split('/')[1].toUpperCase(), url: URL.createObjectURL(file) }))])
+    const inspected = inspectUploads(list, config, files)
+    if (inspected.exceedsLimit) { setError(`A batch can contain up to ${inspected.maxFiles} images.`); return }
+    if (inspected.rejected.length) setError('Some files were skipped because their format is not allowed or they exceed the file-size limit.')
+    setFiles((current) => [...current, ...inspected.accepted.map((file) => ({ file, id: createId(), name: file.name, size: file.size, format: file.type.split('/')[1].toUpperCase(), url: URL.createObjectURL(file) }))])
   }
   const removeFile = (id) => setFiles((current) => { const removed = current.find((item) => item.id === id); if (removed) URL.revokeObjectURL(removed.url); return current.filter((item) => item.id !== id) })
   const clearFiles = () => { files.forEach((item) => URL.revokeObjectURL(item.url)); setFiles([]); setError('') }
@@ -27,15 +25,7 @@ export default function NewBatch() {
     if (!config) { setError(apiError || 'Backend configuration is unavailable.'); return }
     setStarting(true)
     try {
-      const transformations = pipeline.filter((step) => step.enabled !== false).map((step) => {
-        const type = { Resize: 'resize', Grayscale: 'grayscale', 'Gaussian Blur': 'gaussian_blur', Compression: 'compression', 'Format Conversion': 'format_conversion', Watermark: 'watermark' }[step.type]
-        if (step.type === 'Resize') return { type, width: Number(step.width), height: Number(step.height), fit: step.fit }
-        if (step.type === 'Gaussian Blur') return { type, radius: Number(step.radius) }
-        if (step.type === 'Compression') return { type, quality: Number(step.quality) }
-        if (step.type === 'Format Conversion') return { type, format: step.format }
-        if (step.type === 'Watermark') return { type, text: step.text, position: step.position, opacity: Number(step.opacity) / 100 }
-        return { type }
-      })
+      const transformations = buildTransformationConfig(pipeline)
       const created = await createBatch(files.map((item) => item.file), transformations, name)
       files.forEach((item) => URL.revokeObjectURL(item.url))
       setActiveBatchId(created.batch_id)
