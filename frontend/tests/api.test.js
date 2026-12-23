@@ -44,3 +44,15 @@ test('surfaces API errors and builds download URLs for result controls', async (
   assert.equal(batchZipUrl('batch/1'), '/api/v1/batches/batch%2F1/download')
   assert.equal(imageResultUrl('batch 1', 'image 1'), '/api/v1/batches/batch%201/images/image%201')
 })
+
+test('explains when the frontend host returns HTML instead of a backend API response', async () => {
+  await withFetch(async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'text/html; charset=utf-8' },
+  }), async () => {
+    await assert.rejects(getConfig(), (error) => error instanceof ApiError
+      && error.code === 'api_origin_misconfigured'
+      && error.message.includes('VITE_API_BASE_URL'))
+  })
+})

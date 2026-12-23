@@ -16,6 +16,14 @@ async function request(path, options) {
   } catch {
     throw new ApiError('Cannot reach the IMGYN backend. Check that the API server is running.')
   }
+  const contentType = response.headers?.get?.('content-type') || ''
+  if (contentType && !contentType.toLowerCase().includes('application/json')) {
+    throw new ApiError(
+      'The API request returned a web page instead of JSON. Set VITE_API_BASE_URL to your FastAPI backend origin and rebuild the frontend, or start the local backend on port 8000.',
+      response.status,
+      'api_origin_misconfigured',
+    )
+  }
   if (!response.ok) {
     let body
     try { body = await response.json() } catch { body = null }
