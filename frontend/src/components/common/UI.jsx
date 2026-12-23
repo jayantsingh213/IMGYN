@@ -1,0 +1,11 @@
+import { motion } from 'framer-motion'
+import { AlertCircle, Check, ChevronDown } from 'lucide-react'
+export function PageHeading({ eyebrow, title, description, action }) { return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1>{description && <p>{description}</p>}</div>{action}</div> }
+export function Card({ children, className = '', ...props }) { return <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .25 }} className={`card ${className}`} {...props}>{children}</motion.section> }
+export function Button({ children, variant = 'primary', size = '', className = '', type = 'button', ...props }) { return <button type={type} className={`button button-${variant} ${size ? `button-${size}` : ''} ${className}`} {...props}>{children}</button> }
+export function StatusPill({ status }) { const labels = { processing: 'Processing', queued: 'Queued', completed: 'Completed', failed: 'Failed' }; return <span className={`status-pill status-${status}`}><span className="status-dot" />{labels[status] ?? status}</span> }
+export function ProgressBar({ value, tone = 'indigo' }) { return <div className="progress-track"><div className={`progress-fill progress-${tone}`} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} /></div> }
+export function Field({ label, hint, error, children }) { return <label className="field"><span className="field-label">{label}</span>{children}{hint && <span className="field-hint">{hint}</span>}{error && <span className="field-error"><AlertCircle size={14} />{error}</span>}</label> }
+export function Select({ children, className = '', ...props }) { return <span className="select-wrap"><select className={`input select ${className}`} {...props}>{children}</select><ChevronDown size={15} /></span> }
+export function EmptyState({ icon: Icon = AlertCircle, title, description, action }) { return <div className="empty-state"><span className="empty-icon"><Icon size={22} /></span><h3>{title}</h3><p>{description}</p>{action}</div> }
+export function SaveNotice({ children, onClose }) { return <div className="save-notice"><Check size={16} />{children}<button onClick={onClose} aria-label="Dismiss notification">×</button></div> }
