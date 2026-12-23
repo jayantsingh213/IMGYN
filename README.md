@@ -1,6 +1,6 @@
 # Concurrent Batch Image Processing Platform
 
-Phase 1 establishes the frontend and backend development foundations. The image processing engine, job scheduling, and upload workflow are intentionally not implemented yet.
+The frontend currently uses local mock data. The Pillow engine is available as an independent Python package, including concurrent batch execution. Backend API integration remains a later phase.
 
 ## Repository layout
 
@@ -8,9 +8,10 @@ Phase 1 establishes the frontend and backend development foundations. The image 
 .
 ├── backend/                 # FastAPI service
 │   ├── app/
+│   │   ├── engine/          # Standalone Pillow pipeline and transformations
 │   │   ├── main.py          # Application factory and health route
 │   │   └── __init__.py
-│   ├── tests/               # Backend tests
+│   ├── tests/               # API and engine tests
 │   └── requirements.txt
 └── frontend/                # React + Vite + Tailwind CSS
     ├── src/
@@ -43,6 +44,16 @@ Run backend tests from `backend/` with:
 ```powershell
 python -m pytest
 ```
+
+## Run the image engine independently
+
+From the `backend/` directory, this command creates an in-memory image, applies an ordered resize and grayscale pipeline, and writes `sample-output.png`. It does not start or call FastAPI.
+
+```powershell
+python -c "from PIL import Image; from app.engine import PipelineExecutor, encode_image; image = Image.new('RGB', (1200, 800), 'navy'); result = PipelineExecutor().execute(image, [{'type': 'resize', 'width': 600, 'height': 400}, {'type': 'grayscale'}]); open('sample-output.png', 'wb').write(encode_image(result, 'PNG')); print(result.size, result.mode)"
+```
+
+`ConcurrentImageProcessor(max_workers=N)` processes independent images in a `ThreadPoolExecutor`. Each image runs its transformation pipeline sequentially; results retain input order and report per-image completion or failure. Batch snapshots expose pending, processing, completed, and failed counts. Worker limits are per batch call. FIFO admission and in-flight memory budgeting are not part of this engine phase.
 
 ## Run the frontend
 
