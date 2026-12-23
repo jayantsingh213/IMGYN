@@ -1,6 +1,6 @@
 # Concurrent Batch Image Processing Platform
 
-The frontend currently uses local mock data. The backend now exposes the independent Pillow engine through a versioned FastAPI API with in-memory batch tracking.
+The frontend uses the FastAPI service for batch uploads, dashboard data, processing monitoring, and results. The backend exposes the independent Pillow engine through versioned REST APIs and batch WebSockets.
 
 ## Repository layout
 
@@ -11,6 +11,7 @@ The frontend currently uses local mock data. The backend now exposes the indepen
 │   │   ├── api.py           # Versioned REST routes and HTTP validation
 │   │   ├── engine/          # Independent Pillow, worker, FIFO, and memory engine
 │   │   ├── services/        # Upload validation and bounded in-memory job manager
+│   │   │   ├── events.py    # Bounded worker-to-WebSocket event broadcaster
 │   │   ├── settings.py      # Central environment-backed limits
 │   │   ├── schemas.py       # API response models
 │   │   └── main.py          # Application factory, CORS, health, error handlers
@@ -77,6 +78,7 @@ Upload files are checked against their extension, configured format allowlist, p
 | `GET` | `/api/v1/batches/{batch_id}/images` | Per-image ordered status and output metadata |
 | `GET` | `/api/v1/batches/{batch_id}/images/{image_id}` | Download one completed image |
 | `GET` | `/api/v1/batches/{batch_id}/download` | ZIP of successful results |
+| WebSocket | `/api/v1/ws/batches/{batch_id}` | Subscribe to current batch status and live events |
 
 Example upload from PowerShell (run from a folder containing `photo.png`):
 
@@ -87,6 +89,28 @@ curl.exe -X POST http://127.0.0.1:8000/api/v1/batches `
 ```
 
 The response contains `batch_id`. Poll `/api/v1/batches/{batch_id}` and `/images` until the status is `completed`, `partially_failed`, or `failed`, then download successful images individually or as a ZIP. Supported transformation names are `resize`, `grayscale`, `gaussian_blur`, `compression`, `format_conversion`, and `watermark`. Image watermarks can be sent as a base64 encoded image using the `watermark_base64` parameter; clients cannot supply server filesystem paths.
+
+## Real-time monitoring
+
+The browser subscribes to `ws://127.0.0.1:8000/api/v1/ws/batches/{batch_id}` (or `wss://` when served over HTTPS). The server sends an initial snapshot, then live events. Each event uses this envelope:
+
+```json
+{
+  "type": "memory_update",
+  "batch_id": "<batch UUID>",
+  "timestamp": "2026-12-23T12:00:00+00:00",
+  "data": {
+    "memory_budget_bytes": 536870912,
+    "reserved_bytes": 18432,
+    "available_bytes": 536852480,
+    "peak_reserved_bytes": 18432
+  }
+}
+```
+
+Event types are `batch_started`, `batch_progress`, `image_started`, `image_completed`, `image_failed`, `worker_update`, `queue_update`, `memory_update`, `batch_completed`, and `batch_failed`. Worker counts and memory values come from the engine snapshots. The FIFO scheduler exposes its waiting count but not an exact queue position. The broadcaster uses bounded per-batch and per-client queues; when a client falls behind, old metrics are coalesced or dropped without blocking image workers. The frontend reconnects with bounded exponential backoff, then polls REST every two seconds if the socket remains unavailable. Selecting another batch or leaving the page closes the old connection.
+
+The dashboard refreshes retained batch summaries from REST. The monitor and results pages load a REST snapshot and subscribe while the batch is queued or processing. WebSocket progress updates image status and actual worker, queue, and reservation metrics. Processed output downloads remain REST-backed.
 
 Run backend tests from `backend/` with:
 
@@ -115,6 +139,12 @@ npm run dev
 ```
 
 Vite serves the app at `http://localhost:5173`. The Vite development server proxies `/api` requests to the FastAPI server at `http://127.0.0.1:8000` and preserves the `/api/v1` prefix.
+
+Run the frontend event and reconnection tests with:
+
+```powershell
+npm test
+```
 
 ## Development checks
 

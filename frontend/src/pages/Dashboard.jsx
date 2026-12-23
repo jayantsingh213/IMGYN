@@ -1,31 +1,47 @@
-import { ArrowRight, ArrowUpRight, CheckCircle2, Clock3, Cpu, Image, Plus, Zap } from 'lucide-react'
+import { useMemo } from 'react'
+import { ArrowRight, ArrowUpRight, CheckCircle2, Clock3, Cpu, HardDrive, Image, Plus } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Card, PageHeading, ProgressBar } from '../components/common/UI.jsx'
+import { Card, EmptyState, PageHeading, ProgressBar } from '../components/common/UI.jsx'
 import BatchTable from '../components/common/BatchTable.jsx'
 import { useAppState } from '../hooks/useAppState.js'
-import { activityData } from '../data/mockData.js'
+import { formatBytes } from '../utils/format.js'
 
 export default function Dashboard() {
-  const { batches, setActiveBatchId } = useAppState()
-  const processed = batches.reduce((sum, batch) => sum + batch.completed, 0) + 12480
-  const failed = batches.reduce((sum, batch) => sum + (batch.failed ?? 0), 1)
+  const { batches, setActiveBatchId, config, isLoading, apiError } = useAppState()
+  const stats = useMemo(() => {
+    const total = batches.reduce((sum, batch) => sum + batch.total_images, 0)
+    const completed = batches.reduce((sum, batch) => sum + batch.completed_images, 0)
+    const failed = batches.reduce((sum, batch) => sum + batch.failed_images, 0)
+    const activeWorkers = batches.reduce((sum, batch) => sum + batch.processing_images, 0)
+    const reserved = batches.reduce((sum, batch) => sum + (batch.reserved_bytes || 0), 0)
+    const maxWorkers = (config?.max_workers || 0) * (config?.max_concurrent_batches || 1)
+    const budget = (config?.memory_budget_bytes || 0) * (config?.max_concurrent_batches || 1)
+    return { total, completed, failed, activeWorkers, maxWorkers, reserved, budget }
+  }, [batches, config])
+  const chartData = batches.slice().reverse().map((batch) => ({
+    batch: batch.batch_id.slice(0, 8),
+    images: batch.completed_images,
+    name: batch.name,
+  }))
+  const terminal = stats.completed + stats.failed
+  const successRate = terminal ? `${Math.round(stats.completed / terminal * 100)}%` : '—'
+
   return <div className="page-stack">
-    <PageHeading eyebrow="MONDAY, DECEMBER 23" title="Good morning, Jayant" description="Here's what's happening with your image batches today." action={<Link className="button button-primary" to="/new-batch"><Plus size={17} /> Create batch</Link>} />
-    <div className="simulation-banner"><span className="simulation-pulse" /><div><b>Preview environment</b><span>All numbers and job activity shown here are simulated. Backend processing is not connected yet.</span></div><span className="sim-tag">MOCK DATA</span></div>
+    <PageHeading eyebrow="BACKEND OVERVIEW" title="Image processing" description="Actual batch status and resource metrics from the backend." action={<Link className="button button-primary" to="/new-batch"><Plus size={17} /> Create batch</Link>} />
+    {apiError && <div className="inline-alert" role="status">{apiError}</div>}
     <div className="stats-grid">
-      <Stat icon={Image} label="Images processed" value={processed.toLocaleString()} note="↑ 12.8% vs last week" tone="violet" />
-      <Stat icon={CheckCircle2} label="Successful jobs" value="98.4%" note="12,284 completed" tone="green" />
-      <Stat icon={Clock3} label="Active workers" value="3 / 8" note="5 workers available" tone="blue" />
-      <Stat icon={Cpu} label="Memory utilization" value="68%" note="348 MB of 512 MB" tone="amber" meter={68} />
+      <Stat icon={Image} label="Images submitted" value={stats.total.toLocaleString()} note={`${stats.completed.toLocaleString()} completed · ${stats.failed.toLocaleString()} failed`} tone="violet" />
+      <Stat icon={CheckCircle2} label="Success rate" value={successRate} note={`${stats.completed.toLocaleString()} successful images`} tone="green" />
+      <Stat icon={Cpu} label="Active workers" value={`${stats.activeWorkers} / ${stats.maxWorkers}`} note={`${Math.max(0, stats.maxWorkers - stats.activeWorkers)} idle across active batches`} tone="blue" />
+      <Stat icon={HardDrive} label="Reserved input memory" value={formatBytes(stats.reserved)} note={`${formatBytes(stats.budget)} configured total capacity`} tone="amber" meter={stats.budget ? stats.reserved / stats.budget * 100 : 0} />
     </div>
     <div className="dashboard-grid">
-      <Card className="chart-card"><div className="card-header"><div><h2>Processing activity</h2><p>Images processed over the last 7 days</p></div><button className="range-button">Last 7 days <span>⌄</span></button></div><div className="chart-key"><span /> Images processed <b>4,720</b><small>this week</small></div><div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><AreaChart data={activityData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}><defs><linearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6557e8" stopOpacity={.18} /><stop offset="100%" stopColor="#6557e8" stopOpacity={0} /></linearGradient></defs><CartesianGrid vertical={false} stroke="#edf0f5" strokeDasharray="3 4" /><XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: '#9299aa', fontSize: 12 }} dy={9} /><YAxis axisLine={false} tickLine={false} tick={{ fill: '#9299aa', fontSize: 11 }} tickFormatter={(value) => `${value}`} /><Tooltip contentStyle={{ border: '1px solid #e8eaf0', borderRadius: 10, boxShadow: '0 6px 22px #171b2b12' }} /><Area type="monotone" dataKey="images" stroke="#6759e8" strokeWidth={2.5} fill="url(#chartFill)" activeDot={{ r: 5, fill: '#6759e8', stroke: '#fff', strokeWidth: 2 }} /></AreaChart></ResponsiveContainer></div></Card>
-      <Card className="worker-card"><div className="card-header"><div><h2>Worker activity</h2><p>Current simulated capacity</p></div><Link to="/monitor" className="text-link">Details <ArrowUpRight size={14} /></Link></div><div className="worker-summary"><div className="worker-count">3<span>/8</span></div><span className="worker-running"><span /> Running</span></div><div className="worker-grid">{Array.from({ length: 8 }, (_, i) => <div className={`worker-tile ${i < 3 ? 'worker-busy' : ''}`} key={i}><Cpu size={15} /><span>Worker {String(i + 1).padStart(2, '0')}</span><small>{i < 3 ? 'Processing' : 'Idle'}</small></div>)}</div><div className="memory-overview"><div><span>Memory budget</span><b>348 <small>/ 512 MB</small></b></div><ProgressBar value={68} /><small>Simulated in-flight memory</small></div></Card>
+      <Card className="chart-card"><div className="card-header"><div><h2>Completed images by batch</h2><p>Results from retained backend batches</p></div></div>{chartData.length ? <><div className="chart-key"><span /> Completed images <b>{stats.completed.toLocaleString()}</b><small>across listed batches</small></div><div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}><defs><linearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6557e8" stopOpacity={.18} /><stop offset="100%" stopColor="#6557e8" stopOpacity={0} /></linearGradient></defs><CartesianGrid vertical={false} stroke="#edf0f5" strokeDasharray="3 4" /><XAxis dataKey="batch" axisLine={false} tickLine={false} tick={{ fill: '#9299aa', fontSize: 12 }} dy={9} /><YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fill: '#9299aa', fontSize: 11 }} /><Tooltip contentStyle={{ border: '1px solid #e8eaf0', borderRadius: 10 }} labelFormatter={(_, payload) => payload?.[0]?.payload?.name || 'Batch'} /><Area type="monotone" dataKey="images" name="Completed" stroke="#6759e8" strokeWidth={2.5} fill="url(#chartFill)" /></AreaChart></ResponsiveContainer></div></> : <EmptyState icon={Image} title={isLoading ? 'Loading backend batches' : 'No batch activity yet'} description={apiError || 'Create a batch to see actual processing results here.'} />}</Card>
+      <Card className="worker-card"><div className="card-header"><div><h2>Backend capacity</h2><p>Configured workers and current reservations</p></div><Link to="/monitor" className="text-link">Monitor <ArrowUpRight size={14} /></Link></div><div className="worker-summary"><div className="worker-count">{stats.activeWorkers}<span> / {stats.maxWorkers}</span></div><span className="worker-running"><span /> Active image tasks</span></div><div className="capacity-facts"><div><span><Cpu size={14} /> Per batch</span><b>{config?.max_workers ?? '—'} workers</b></div><div><span><Clock3 size={14} /> Active batches</span><b>{batches.filter((batch) => ['queued', 'processing'].includes(batch.status)).length} / {config?.max_concurrent_batches ?? '—'}</b></div></div><div className="memory-overview"><div><span>Reserved input memory</span><b>{formatBytes(stats.reserved)} <small>/ {formatBytes(stats.budget)}</small></b></div><ProgressBar value={stats.budget ? stats.reserved / stats.budget * 100 : 0} /><small>Current reservations across active batches</small></div></Card>
     </div>
-    <Card className="recent-card"><div className="card-header"><div><h2>Recent batches</h2><p>Your latest image processing activity</p></div><Link to="/results" className="text-link">View results <ArrowRight size={14} /></Link></div><BatchTable batches={batches.slice(0, 4)} onSelect={setActiveBatchId} /></Card>
-    <div className="tip-strip"><div className="tip-icon"><Zap size={17} /></div><p><b>Make your workflow faster</b><span>Save your favorite transformation sequence as a pipeline preset to reuse it next time.</span></p><Link to="/pipeline">Build a pipeline <ArrowRight size={14} /></Link></div>
+    <Card className="recent-card"><div className="card-header"><div><h2>Recent batches</h2><p>Processing status reported by the API</p></div><Link to="/results" className="text-link">View results <ArrowRight size={14} /></Link></div>{batches.length ? <BatchTable batches={batches.slice(0, 5)} onSelect={setActiveBatchId} /> : <EmptyState icon={Clock3} title={isLoading ? 'Loading batches' : 'No batches available'} description={apiError || 'Create an image batch to start processing.'} />}</Card>
   </div>
 }
 
-function Stat({ icon: Icon, label, value, note, tone, meter }) { return <Card className="stat-card"><div className="stat-top"><span className={`stat-icon tone-${tone}`}><Icon size={17} /></span><button className="icon-button tiny" aria-label={`More about ${label}`}><ArrowUpRight size={14} /></button></div><div className="stat-value">{value}</div><div className="stat-label">{label}</div><div className="stat-note">{note}</div>{meter !== undefined && <div className="stat-meter"><ProgressBar value={meter} tone="amber" /></div>}</Card> }
+function Stat({ icon: Icon, label, value, note, tone, meter }) { return <Card className="stat-card"><div className="stat-top"><span className={`stat-icon tone-${tone}`}><Icon size={17} /></span></div><div className="stat-value">{value}</div><div className="stat-label">{label}</div><div className="stat-note">{note}</div>{meter !== undefined && <div className="stat-meter"><ProgressBar value={meter} tone="amber" /></div>}</Card> }

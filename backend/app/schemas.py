@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -23,11 +24,14 @@ class ImageStatusResponse(BaseModel):
     status: str
     error_message: str | None = None
     output_filename: str | None = None
+    original_size_bytes: int
+    output_size_bytes: int | None = None
     processing_duration_seconds: float | None = None
 
 
 class BatchResponse(BaseModel):
     batch_id: str
+    name: str
     created_at: datetime
     status: BatchStatus
     total_images: int
@@ -90,3 +94,12 @@ class ErrorBody(BaseModel):
 
 class ErrorResponse(BaseModel):
     error: ErrorBody
+
+
+class BatchEvent(BaseModel):
+    """Envelope used for every batch WebSocket event."""
+
+    type: str
+    batch_id: str
+    timestamp: datetime
+    data: dict[str, Any]

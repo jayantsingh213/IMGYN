@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import shutil
 import uuid
+from contextlib import suppress
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -24,6 +28,7 @@ from app.schemas import (
 from app.services.uploads import parse_transformations, safe_display_filename, validate_extension, verify_image_file
 
 router = APIRouter(prefix="/api/v1")
+logger = logging.getLogger(__name__)
 _CHUNK_SIZE = 1024 * 1024
 
 
@@ -34,6 +39,7 @@ def _batch_response(batch) -> BatchResponse:
             counts[image.status] += 1
     return BatchResponse(
         batch_id=batch.batch_id,
+        name=batch.name,
         created_at=batch.created_at,
         status=batch.status,
         total_images=len(batch.images),
@@ -61,8 +67,47 @@ def _image_response(image) -> ImageStatusResponse:
         status=image.status,
         error_message=image.error_message,
         output_filename=image.output_filename,
+        original_size_bytes=image.original_size_bytes,
+        output_size_bytes=image.output_size_bytes,
         processing_duration_seconds=image.processing_duration_seconds,
     )
+
+
+def _socket_event(event_type: str, batch_id: str, data: dict) -> dict:
+    return {
+        "type": event_type,
+        "batch_id": batch_id,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "data": data,
+    }
+
+
+def _socket_batch_snapshot(batch) -> dict:
+    counts = {name: sum(image.status == name for image in batch.images) for name in ("pending", "processing", "completed", "failed")}
+    return {
+        "name": batch.name,
+        "status": batch.status.value,
+        "total_images": len(batch.images),
+        "completed_images": counts["completed"],
+        "failed_images": counts["failed"],
+        "pending_images": counts["pending"],
+        "processing_images": counts["processing"],
+        "progress_percent": batch.progress_percent,
+        "images": [
+            {
+                "image_id": image.image_id,
+                "original_filename": image.original_filename,
+                "sequence_number": image.sequence_number,
+                "status": image.status,
+                "error_message": image.error_message,
+                "output_filename": image.output_filename,
+                "original_size_bytes": image.original_size_bytes,
+                "output_size_bytes": image.output_size_bytes,
+                "processing_duration_seconds": image.processing_duration_seconds,
+            }
+            for image in batch.images
+        ],
+    }
 
 
 async def _save_upload(upload: UploadFile, destination: Path, maximum_bytes: int) -> int:
@@ -111,6 +156,7 @@ async def create_batch(
     request: Request,
     files: Annotated[list[UploadFile], File(description="Multiple image files")],
     transformations: Annotated[str, Form(description="Ordered transformations as a JSON array")] = "[]",
+    batch_name: Annotated[str, Form(max_length=80, description="Optional display name for this batch")] = "",
 ) -> BatchCreatedResponse:
     settings = request.app.state.settings
     manager = request.app.state.job_manager
@@ -144,7 +190,7 @@ async def create_batch(
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=f"'{original_name}': {exc}") from exc
             saved.append((original_name, source_path))
-        batch = manager.submit_batch(saved, pipeline, claim=claim)
+        batch = manager.submit_batch(saved, pipeline, claim=claim, name=batch_name)
         accepted = True
         return BatchCreatedResponse(**_batch_response(batch).model_dump())
     finally:
@@ -205,3 +251,107 @@ def download_batch(batch_id: str, request: Request) -> FileResponse:
     if archive is None:
         raise HTTPException(status_code=409, detail="The batch has no successful images to download.")
     return FileResponse(archive, filename=f"{batch_id}-results.zip", media_type="application/zip")
+
+
+@router.websocket("/ws/batches/{batch_id}")
+async def subscribe_to_batch(websocket: WebSocket, batch_id: str) -> None:
+    """Subscribe to bounded real-time batch and scheduler updates."""
+    manager = websocket.app.state.job_manager
+    hub = websocket.app.state.event_hub
+    try:
+        uuid.UUID(batch_id)
+    except (ValueError, AttributeError):
+        await websocket.accept()
+        await websocket.close(code=4400, reason="Invalid batch ID.")
+        return
+    batch = manager.get_batch(batch_id)
+    if batch is None:
+        await websocket.accept()
+        await websocket.close(code=4404, reason="Batch not found.")
+        return
+    subscription = await hub.subscribe(batch_id)
+    if subscription is None:
+        await websocket.accept()
+        await websocket.close(code=1013, reason="Too many subscribers for this batch.")
+        return
+
+    # Refresh after subscribing so state changes cannot fall into the gap
+    # between the first REST snapshot and registering this socket.
+    batch = manager.get_batch(batch_id)
+    if batch is None:
+        hub.unsubscribe(subscription)
+        await websocket.accept()
+        await websocket.close(code=4404, reason="Batch not found.")
+        return
+
+    await websocket.accept()
+    active_workers = sum(image.status == "processing" for image in batch.images)
+    async def send_events() -> None:
+        while True:
+            await websocket.send_json(await subscription.queue.get())
+
+    async def watch_disconnect() -> None:
+        while True:
+            await websocket.receive_text()
+
+    sender = None
+    receiver = None
+    try:
+        initial_snapshot = _socket_batch_snapshot(batch)
+        await websocket.send_json(_socket_event("batch_progress", batch_id, initial_snapshot))
+        await websocket.send_json(_socket_event("worker_update", batch_id, {
+            "max_workers": batch.max_workers,
+            "active_workers": active_workers,
+            "idle_workers": max(0, batch.max_workers - active_workers),
+        }))
+        await websocket.send_json(_socket_event("queue_update", batch_id, {
+            "waiting_images": batch.waiting_images,
+            "admitted_images": batch.admitted_images,
+            "rejected_images": batch.rejected_images,
+            "queue_position_available": False,
+        }))
+        await websocket.send_json(_socket_event("memory_update", batch_id, {
+            "memory_budget_bytes": batch.memory_budget_bytes,
+            "reserved_bytes": batch.reserved_bytes,
+            "available_bytes": batch.available_bytes,
+            "peak_reserved_bytes": batch.peak_reserved_bytes,
+        }))
+        if batch.status.value == "processing":
+            await websocket.send_json(_socket_event("batch_started", batch_id, {"status": batch.status.value}))
+        for image in batch.images:
+            if image.status == "processing":
+                event_type = "image_started"
+            elif image.status == "completed":
+                event_type = "image_completed"
+            elif image.status == "failed":
+                event_type = "image_failed"
+            else:
+                continue
+            await websocket.send_json(_socket_event(event_type, batch_id, initial_snapshot["images"][image.sequence_number]))
+        if batch.status.value in {"completed", "partially_failed", "failed"}:
+            terminal_event = "batch_failed" if batch.status.value == "failed" else "batch_completed"
+            await websocket.send_json(_socket_event(terminal_event, batch_id, {
+                "status": batch.status.value,
+                "progress_percent": batch.progress_percent,
+            }))
+        sender = asyncio.create_task(send_events())
+        receiver = asyncio.create_task(watch_disconnect())
+        done, pending = await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            exception = task.exception()
+            if exception is not None and not isinstance(exception, WebSocketDisconnect):
+                logger.debug("Batch WebSocket closed: %s", type(exception).__name__)
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        logger.debug("Batch WebSocket failed: %s", type(exc).__name__)
+        with suppress(Exception):
+            await websocket.close(code=1011, reason="WebSocket connection closed.")
+    finally:
+        for task in (sender, receiver):
+            if task is not None and not task.done():
+                task.cancel()
+        tasks = [task for task in (sender, receiver) if task is not None]
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        hub.unsubscribe(subscription)

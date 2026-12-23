@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api import get_config, router
 from app.schemas import HealthResponse
+from app.services.events import BatchEventHub
 from app.services.job_manager import JobManager
 from app.settings import BackendSettings
 
@@ -23,7 +24,8 @@ logger = logging.getLogger(__name__)
 def create_app(settings: BackendSettings | None = None) -> FastAPI:
     """Build an application with isolated settings and in-memory job state."""
     selected_settings = settings or BackendSettings.from_environment()
-    job_manager = JobManager(selected_settings)
+    event_hub = BatchEventHub()
+    job_manager = JobManager(selected_settings, event_hub)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -41,6 +43,7 @@ def create_app(settings: BackendSettings | None = None) -> FastAPI:
     )
     application.state.settings = selected_settings
     application.state.job_manager = job_manager
+    application.state.event_hub = event_hub
     application.add_middleware(
         CORSMiddleware,
         allow_origins=list(selected_settings.cors_origins),

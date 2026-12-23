@@ -19,6 +19,7 @@ from app.engine.models import BatchSnapshot, ImageResult
 from app.engine.pipeline import TransformationSpec
 from app.settings import BackendSettings
 from app.schemas import BatchStatus
+from app.services.events import BatchEventHub
 
 logger = logging.getLogger(__name__)
 _OUTPUT_FORMATS = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}
@@ -30,9 +31,11 @@ class ManagedImage:
     original_filename: str
     sequence_number: int
     source_path: Path
+    original_size_bytes: int
     status: str = "pending"
     error_message: str | None = None
     output_filename: str | None = None
+    output_size_bytes: int | None = None
     processing_duration_seconds: float | None = None
     _started_at: float | None = field(default=None, repr=False)
 
@@ -40,6 +43,7 @@ class ManagedImage:
 @dataclass
 class ManagedBatch:
     batch_id: str
+    name: str
     created_at: datetime
     root_dir: Path
     output_dir: Path
@@ -61,8 +65,9 @@ class ManagedBatch:
 class JobManager:
     """Own bounded background batch work and managed temporary outputs."""
 
-    def __init__(self, settings: BackendSettings) -> None:
+    def __init__(self, settings: BackendSettings, event_hub: BatchEventHub | None = None) -> None:
         self.settings = settings
+        self.event_hub = event_hub or BatchEventHub()
         self.settings.temp_storage_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._batches: dict[str, ManagedBatch] = {}
@@ -99,6 +104,7 @@ class JobManager:
         transformations: tuple[TransformationSpec, ...],
         *,
         claim: str,
+        name: str = "",
     ) -> ManagedBatch:
         """Register and queue one already validated batch."""
         if not images:
@@ -114,12 +120,13 @@ class JobManager:
             for index, (name, source) in enumerate(images):
                 stored_path = input_dir / f"{uuid.uuid4()}{source.suffix.lower()}"
                 shutil.move(str(source), stored_path)
-                managed_images.append(ManagedImage(str(uuid.uuid4()), name, index, stored_path))
+                managed_images.append(ManagedImage(str(uuid.uuid4()), name, index, stored_path, stored_path.stat().st_size))
         except Exception:
             shutil.rmtree(root_dir, ignore_errors=True)
             raise
         batch = ManagedBatch(
             batch_id=batch_id,
+            name=name.strip()[:80] or f"Batch {batch_id[:8]}",
             created_at=datetime.now(timezone.utc),
             root_dir=root_dir,
             output_dir=output_dir,
@@ -209,15 +216,15 @@ class JobManager:
             if batch is None:
                 return
             batch.status = BatchStatus.PROCESSING
+            self.event_hub.publish(batch_id, "batch_started", self._progress_data(batch))
         try:
             paths = [image.source_path for image in batch.images]
             result = self._processor.process_batch(
                 paths,
                 batch.transformations,
                 on_status_change=lambda snapshot: self._on_engine_snapshot(batch_id, snapshot),
+                on_result=lambda image_result: self._store_result(batch_id, image_result),
             )
-            for item in result.results:
-                self._store_result(batch_id, item)
             with self._lock:
                 current = self._batches.get(batch_id)
                 if current is None:
@@ -236,6 +243,8 @@ class JobManager:
                     else BatchStatus.PARTIALLY_FAILED if failed and completed
                     else BatchStatus.COMPLETED
                 )
+                final_type = "batch_failed" if current.status is BatchStatus.FAILED else "batch_completed"
+                self.event_hub.publish(batch_id, final_type, self._progress_data(current))
         except Exception:
             logger.exception("Unexpected batch-level processing failure for %s", batch_id)
             with self._lock:
@@ -247,6 +256,7 @@ class JobManager:
                             image.error_message = "Batch processing failed unexpectedly."
                     current.status = BatchStatus.FAILED
                     current.progress_percent = 100.0
+                    self.event_hub.publish(batch_id, "batch_failed", self._progress_data(current))
         finally:
             with self._lock:
                 current = self._batches.get(batch_id)
@@ -265,19 +275,23 @@ class JobManager:
             batch = self._batches.get(batch_id)
             if batch is None:
                 return
+            lifecycle_events: list[tuple[str, dict]] = []
             for status in snapshot.image_statuses:
                 if status.sequence_id >= len(batch.images):
                     continue
                 image = batch.images[status.sequence_id]
                 if status.status is ImageProcessingStatus.PROCESSING:
-                    image.status = "processing"
-                    if image._started_at is None:
+                    if image.status == "pending":
+                        image.status = "processing"
                         image._started_at = time.monotonic()
+                        lifecycle_events.append(("image_started", self._image_data(image)))
                 elif status.status is ImageProcessingStatus.FAILED:
-                    image.status = "failed"
-                    image.error_message = self._safe_error(batch, status.error_message or "Image processing failed.")
-                    if image._started_at is not None and image.processing_duration_seconds is None:
-                        image.processing_duration_seconds = round(time.monotonic() - image._started_at, 4)
+                    if image.status != "failed":
+                        image.status = "failed"
+                        image.error_message = self._safe_error(batch, status.error_message or "Image processing failed.")
+                        if image._started_at is not None and image.processing_duration_seconds is None:
+                            image.processing_duration_seconds = round(time.monotonic() - image._started_at, 4)
+                        lifecycle_events.append(("image_failed", self._image_data(image)))
             batch.reserved_bytes = snapshot.reserved_bytes
             batch.available_bytes = snapshot.available_bytes
             batch.peak_reserved_bytes = snapshot.peak_reserved_bytes
@@ -286,6 +300,27 @@ class JobManager:
             batch.rejected_images = snapshot.rejected_images
             terminal = snapshot.completed_images + snapshot.failed_images
             batch.progress_percent = round(terminal * 100 / len(batch.images), 2) if batch.images else 0.0
+            for event_type, data in lifecycle_events:
+                self.event_hub.publish(batch_id, event_type, data)
+            self.event_hub.publish(batch_id, "batch_progress", self._progress_data(batch))
+            active = snapshot.processing_images
+            self.event_hub.publish(batch_id, "worker_update", {
+                "max_workers": snapshot.max_workers,
+                "active_workers": active,
+                "idle_workers": max(0, snapshot.max_workers - active),
+            })
+            self.event_hub.publish(batch_id, "queue_update", {
+                "waiting_images": snapshot.waiting_images,
+                "admitted_images": snapshot.admitted_images,
+                "rejected_images": snapshot.rejected_images,
+                "queue_position_available": False,
+            })
+            self.event_hub.publish(batch_id, "memory_update", {
+                "memory_budget_bytes": snapshot.memory_budget_bytes,
+                "reserved_bytes": snapshot.reserved_bytes,
+                "available_bytes": snapshot.available_bytes,
+                "peak_reserved_bytes": snapshot.peak_reserved_bytes,
+            })
 
     def _store_result(self, batch_id: str, result: ImageResult) -> None:
         if result.status is ImageProcessingStatus.FAILED or result.image is None:
@@ -294,10 +329,14 @@ class JobManager:
                 if batch is None or result.sequence_id >= len(batch.images):
                     return
                 image = batch.images[result.sequence_id]
+                was_failed = image.status == "failed"
                 image.status = "failed"
                 image.error_message = self._safe_error(batch, result.error_message or "Processing completed without an output image.")
                 if image._started_at is not None:
                     image.processing_duration_seconds = round(time.monotonic() - image._started_at, 4)
+                if not was_failed:
+                    self.event_hub.publish(batch_id, "image_failed", self._image_data(image))
+                    self.event_hub.publish(batch_id, "batch_progress", self._progress_data(batch))
             return
 
         with self._lock:
@@ -323,16 +362,21 @@ class JobManager:
                     image.error_message = f"Could not store processed image: {type(exc).__name__}."
                     if image._started_at is not None:
                         image.processing_duration_seconds = round(time.monotonic() - image._started_at, 4)
+                    self.event_hub.publish(batch_id, "image_failed", self._image_data(image))
+                    self.event_hub.publish(batch_id, "batch_progress", self._progress_data(current))
             return
         with self._lock:
             current = self._batches.get(batch_id)
             if current is not None:
                 image = current.images[result.sequence_id]
                 image.output_filename = filename
+                image.output_size_bytes = len(encoded)
                 image.status = "completed"
                 image.error_message = None
                 if image._started_at is not None:
                     image.processing_duration_seconds = round(time.monotonic() - image._started_at, 4)
+                self.event_hub.publish(batch_id, "image_completed", self._image_data(image))
+                self.event_hub.publish(batch_id, "batch_progress", self._progress_data(current))
 
     @staticmethod
     def _safe_error(batch: ManagedBatch, message: str) -> str:
@@ -345,6 +389,34 @@ class JobManager:
         snapshot.images = [copy.copy(image) for image in batch.images]
         snapshot.transformations = ()
         return snapshot
+
+    @staticmethod
+    def _image_data(image: ManagedImage) -> dict:
+        return {
+            "image_id": image.image_id,
+            "original_filename": image.original_filename,
+            "sequence_number": image.sequence_number,
+            "status": image.status,
+            "error_message": image.error_message,
+            "output_filename": image.output_filename,
+            "original_size_bytes": image.original_size_bytes,
+            "output_size_bytes": image.output_size_bytes,
+            "processing_duration_seconds": image.processing_duration_seconds,
+        }
+
+    @classmethod
+    def _progress_data(cls, batch: ManagedBatch) -> dict:
+        counts = {name: sum(image.status == name for image in batch.images) for name in ("pending", "processing", "completed", "failed")}
+        return {
+            "status": batch.status.value,
+            "total_images": len(batch.images),
+            "completed_images": counts["completed"],
+            "failed_images": counts["failed"],
+            "pending_images": counts["pending"],
+            "processing_images": counts["processing"],
+            "progress_percent": batch.progress_percent,
+            "images": [cls._image_data(image) for image in batch.images],
+        }
 
     def _purge_expired_unlocked(self) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=self.settings.job_retention_seconds)

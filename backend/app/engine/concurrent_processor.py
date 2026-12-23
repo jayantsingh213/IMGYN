@@ -16,6 +16,7 @@ from .pipeline import PipelineExecutor, TransformationSpec
 
 logger = logging.getLogger(__name__)
 StatusCallback = Callable[[BatchSnapshot], None]
+ResultCallback = Callable[[ImageResult], None]
 DEFAULT_MEMORY_BUDGET_BYTES = 512 * 1024 * 1024
 
 
@@ -120,6 +121,7 @@ class ConcurrentImageProcessor:
         transformations: Iterable[TransformationSpec] = (),
         *,
         on_status_change: StatusCallback | None = None,
+        on_result: ResultCallback | None = None,
     ) -> BatchResult:
         """Consume inputs lazily and process admitted images concurrently.
 
@@ -139,6 +141,14 @@ class ConcurrentImageProcessor:
         futures: dict[Future[ImageResult], int] = {}
         completed_results: dict[int, ImageResult] = {}
 
+        def record_result(result: ImageResult) -> None:
+            completed_results[result.sequence_id] = result
+            if on_result is not None:
+                try:
+                    on_result(result)
+                except Exception:
+                    logger.exception("Batch result callback failed for image %d", result.sequence_id)
+
         with ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="image-worker") as pool:
             for sequence_id, source in enumerate(images):
                 state.register(sequence_id)
@@ -147,7 +157,7 @@ class ConcurrentImageProcessor:
                 except Exception as exc:
                     message = f"Could not measure original image data: {type(exc).__name__}: {exc}"
                     state.transition(sequence_id, ImageProcessingStatus.FAILED, message)
-                    completed_results[sequence_id] = ImageResult(sequence_id, ImageProcessingStatus.FAILED, error_message=message)
+                    record_result(ImageResult(sequence_id, ImageProcessingStatus.FAILED, error_message=message))
                     continue
 
                 try:
@@ -155,7 +165,7 @@ class ConcurrentImageProcessor:
                 except Exception as exc:
                     message = f"Memory admission failed: {type(exc).__name__}: {exc}"
                     state.transition(sequence_id, ImageProcessingStatus.FAILED, message)
-                    completed_results[sequence_id] = ImageResult(sequence_id, ImageProcessingStatus.FAILED, error_message=message)
+                    record_result(ImageResult(sequence_id, ImageProcessingStatus.FAILED, error_message=message))
                     continue
                 state.notify_current()
                 if not admitted:
@@ -164,7 +174,7 @@ class ConcurrentImageProcessor:
                         f"memory budget of {self.memory_budget_bytes} bytes."
                     )
                     state.transition(sequence_id, ImageProcessingStatus.FAILED, message)
-                    completed_results[sequence_id] = ImageResult(sequence_id, ImageProcessingStatus.FAILED, error_message=message)
+                    record_result(ImageResult(sequence_id, ImageProcessingStatus.FAILED, error_message=message))
                     continue
 
                 try:
@@ -187,10 +197,10 @@ class ConcurrentImageProcessor:
             for future in as_completed(futures):
                 sequence_id = futures[future]
                 try:
-                    completed_results[sequence_id] = future.result()
+                    record_result(future.result())
                 except Exception as exc:
                     message = f"Unexpected worker failure: {type(exc).__name__}: {exc}"
-                    completed_results[sequence_id] = ImageResult(sequence_id, ImageProcessingStatus.FAILED, error_message=message)
+                    record_result(ImageResult(sequence_id, ImageProcessingStatus.FAILED, error_message=message))
                     logger.exception("Unexpected worker failure for image %d", sequence_id)
 
         ordered_results = tuple(completed_results[index] for index in range(len(completed_results)))
@@ -238,9 +248,10 @@ def process_batch(
     max_workers: int = 4,
     memory_budget_bytes: int = DEFAULT_MEMORY_BUDGET_BYTES,
     on_status_change: StatusCallback | None = None,
+    on_result: ResultCallback | None = None,
 ) -> BatchResult:
     """Convenience function for processing one independent image batch."""
     return ConcurrentImageProcessor(
         max_workers=max_workers,
         memory_budget_bytes=memory_budget_bytes,
-    ).process_batch(images, transformations, on_status_change=on_status_change)
+    ).process_batch(images, transformations, on_status_change=on_status_change, on_result=on_result)
