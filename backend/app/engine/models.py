@@ -49,6 +49,13 @@ class BatchSnapshot:
     peak_processing_images: int
     progress_percent: float
     image_statuses: tuple[ImageStatus, ...]
+    memory_budget_bytes: int = 0
+    reserved_bytes: int = 0
+    available_bytes: int = 0
+    peak_reserved_bytes: int = 0
+    waiting_images: int = 0
+    admitted_images: int = 0
+    rejected_images: int = 0
 
 
 @dataclass(frozen=True)
@@ -58,6 +65,13 @@ class BatchResult:
     results: tuple[ImageResult, ...]
     max_workers: int
     peak_processing_images: int
+    memory_budget_bytes: int = 0
+    reserved_bytes: int = 0
+    available_bytes: int = 0
+    peak_reserved_bytes: int = 0
+    waiting_images: int = 0
+    admitted_images: int = 0
+    rejected_images: int = 0
 
     @property
     def total_images(self) -> int:
@@ -106,4 +120,11 @@ class BatchResult:
             peak_processing_images=self.peak_processing_images,
             progress_percent=self.progress_percent,
             image_statuses=self.image_statuses,
+            memory_budget_bytes=self.memory_budget_bytes,
+            reserved_bytes=self.reserved_bytes,
+            available_bytes=self.available_bytes,
+            peak_reserved_bytes=self.peak_reserved_bytes,
+            waiting_images=self.waiting_images,
+            admitted_images=self.admitted_images,
+            rejected_images=self.rejected_images,
         )

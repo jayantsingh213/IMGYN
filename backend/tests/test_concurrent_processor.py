@@ -59,7 +59,7 @@ def test_processes_images_concurrently_and_respects_worker_limit() -> None:
             return Image.new("RGB", (2, 2))
 
     output: list[object] = []
-    thread = Thread(target=lambda: output.append(ConcurrentImageProcessor(3, GatedExecutor()).process_batch(range(12))))
+    thread = Thread(target=lambda: output.append(ConcurrentImageProcessor(3, GatedExecutor()).process_batch([b"x"] * 12)))
     thread.start()
     try:
         assert started.wait(3), "three workers did not start concurrently"
@@ -84,7 +84,7 @@ def test_results_keep_input_order_when_completion_order_differs() -> None:
 
     class OutOfOrderExecutor:
         def process(self, source: object, transformations: object) -> Image.Image:
-            if source == "slow":
+            if source == b"slow":
                 slow_started.set()
                 assert fast_finished.wait(3)
             else:
@@ -93,11 +93,11 @@ def test_results_keep_input_order_when_completion_order_differs() -> None:
                     completion_order.append("fast")
                 fast_finished.set()
             with lock:
-                if source == "slow":
+                if source == b"slow":
                     completion_order.append("slow")
             return Image.new("RGB", (1, 1))
 
-    result = ConcurrentImageProcessor(2, OutOfOrderExecutor()).process_batch(["slow", "fast"])  # type: ignore[arg-type]
+    result = ConcurrentImageProcessor(2, OutOfOrderExecutor()).process_batch([b"slow", b"fast"])
     assert completion_order == ["fast", "slow"]
     assert [item.sequence_id for item in result.results] == [0, 1]
     assert [item.status for item in result.results] == [ImageProcessingStatus.COMPLETED] * 2
@@ -168,7 +168,7 @@ def test_empty_batch_and_single_worker() -> None:
     assert empty.progress_percent == 100
 
     executor = TrackingExecutor()
-    result = ConcurrentImageProcessor(1, executor).process_batch(range(40))
+    result = ConcurrentImageProcessor(1, executor).process_batch([b"x"] * 40)
     assert result.total_images == result.completed_images == 40
     assert executor.peak == result.peak_processing_images == 1
 

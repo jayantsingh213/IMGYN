@@ -18,6 +18,7 @@ venv/
 !.env.example
 uploads/
 outputs/
+.imgyn-temp/
 
 # Editors and operating systems
 .vscode/
